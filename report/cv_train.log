@@ -1,0 +1,17 @@
+Network: (5, 8, 1)  (57 params)
+Population: 40  Generations: 30
+------------------------------------------------------------
+gen   0  best=   13.60  mean=   4.08  median=   2.50  worst=   2.10  (10.5s)
+gen   1  best=   18.40  mean=   6.25  median=   3.00  worst=   2.10  (15.3s)
+gen   2  best=   19.50  mean=   6.96  median=   3.58  worst=   2.10  (16.3s)
+gen   3  best=   30.10  mean=   9.89  median=   9.75  worst=   2.10  (21.1s)
+gen   4  best=   35.90  mean=  12.94  median=  13.20  worst=   2.10  (27.6s)
+gen   5  best=   38.00  mean=  15.05  median=  13.07  worst=   2.10  (29.7s)
+gen   6  best=   30.05  mean=  12.93  median=  12.70  worst=   2.10  (26.5s)
+gen   7  best=   54.75  mean=  15.40  median=  13.72  worst=   2.10  (29.8s)
+gen   8  best=   54.45  mean=  15.22  median=  13.17  worst=   2.10  (29.3s)
+gen   9  best=   59.65  mean=  17.45  median=  13.50  worst=   2.10  (32.9s)
+gen  10  best=   86.55  mean=  21.75  median=  17.47  worst=   2.10  (37.5s)
+gen  11  best=  156.50  mean=  36.41  median=  25.33  worst=   2.10  (56.8s)
+gen  12  best=  108.10  mean=  29.64  median=  18.67  worst=   2.10  (45.4s)
+gen  13  best=  139.25  mean=  44.47  median=  41.48  worst=   9.65  (65.3s)

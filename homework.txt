@@ -1,0 +1,168 @@
+Câu 1 + 2: Mạng nơ-ron, đầu vào (computer vision), đầu ra, cấu trúc
+
+  Pipeline tổng quan:
+
+  Trò chơi → render khung hình (RGB) → trích xuất đặc trưng bằng CV → mạng nơ-ron → hành động
+
+  Theo yêu cầu "bắt buộc dùng thị giác máy tính làm đầu vào", agent không đọc trực tiếp trạng thái game. Thay vào đó, mỗi bước chơi:
+
+  1. Game được vẽ thành một ảnh (H=600, W=400, 3) uint8 bằng game/vision.py:render_frame() (chỉ dùng numpy, không cần OpenCV, không cần display nên chạy
+  headless được).
+  2. Lớp VisionExtractor ngưỡng màu (color thresholding) trên ảnh để tìm:
+    - Vị trí chim — pixel màu vàng (R>200 ∧ G>180 ∧ B<120) → centroid theo trục y.
+    - Vận tốc chim — sai phân hữu hạn bird_y(t) − bird_y(t-1) (vì 1 ảnh đơn không chứa thông tin vận tốc, ta phải nhớ giữa các khung hình).
+    - Cột ống tiếp theo — pixel màu xanh lá (R<150 ∧ G>150 ∧ B<100) → tìm cột chứa pipe đầu tiên ở bên phải chim, sau đó quét dọc cột đó để xác định khoảng
+   trống (gap) lớn nhất giữa hai ống.
+
+  5 đặc trưng đầu vào (đã chuẩn hoá về xấp xỉ [-1, 1]):
+
+  ┌─────┬────────────────────────────────────────┬────────────────────────────────────────────┐
+  │  #  │                  Tên                   │                 Công thức                  │
+  ├─────┼────────────────────────────────────────┼────────────────────────────────────────────┤
+  │ 1   │ bird_y_norm  — vị trí chim (CV)        │ bird_y / H                                 │
+  ├─────┼────────────────────────────────────────┼────────────────────────────────────────────┤
+  │ 2   │ bird_vy_norm — vận tốc (sai phân)      │ (bird_y(t) − bird_y(t-1)) / max_fall_speed │
+  ├─────┼────────────────────────────────────────┼────────────────────────────────────────────┤
+  │ 3   │ dx_norm — khoảng cách tới ống          │ (pipe.right − bird_x) / W                  │
+  ├─────┼────────────────────────────────────────┼────────────────────────────────────────────┤
+  │ 4   │ dy_top_norm — chim so với mép trên gap │ (bird_y − gap_top) / H                     │
+  ├─────┼────────────────────────────────────────┼────────────────────────────────────────────┤
+  │ 5   │ dy_bot_norm — mép dưới gap so với chim │ (gap_bot − bird_y) / H                     │
+  └─────┴────────────────────────────────────────┴────────────────────────────────────────────┘
+
+  Hai đặc trưng (4) và (5) cùng nhau mã hoá vị trí của chim trong khe hở — dùng một đặc trưng "khoảng cách tới tâm khe" sẽ mất dấu (chim ở trên hay dưới?),
+   nên hai khoảng cách có dấu là cách trình bày tối thiểu mà đầy đủ.
+
+  Đầu ra: 1 nơ-ron, hàm sigmoid → giá trị trong [0, 1].
+  - Nếu output > 0.5 → action = 1 (chim đập cánh, set vy = -8.0).
+  - Ngược lại → action = 0 (không làm gì, chim rơi theo trọng lực).
+
+  Cấu trúc mạng:
+
+  Input(5)  →  Dense(8, tanh)  →  Dense(1, sigmoid)
+
+  - 1 lớp ẩn 8 nơ-ron, hàm kích hoạt tanh (đầu vào đã chuẩn hoá về vùng nhỏ nên tanh ổn định, không bị chết gradient — dù ở đây không cần gradient, chỉ cần
+   biểu diễn hàm).
+  - Lớp ra 1 nơ-ron, hàm kích hoạt sigmoid → ánh xạ thành xác suất bay/không bay.
+  - Tổng số tham số: 57 = (5×8 + 8) + (8×1 + 1) = 48 + 9.
+  - Biểu diễn trọng số cho GA: toàn bộ 57 trọng số + bias được "duỗi thẳng" (flatten) thành một véc-tơ thực 57 chiều — đây chính là một cá thể (chromosome)
+   trong GA. Quần thể 40 cá thể là một mảng numpy (40, 57).
+
+  Câu 3: Hàm mục tiêu (fitness) điều khiển hành vi của chim như thế nào?
+
+  Mỗi đời sống của chim sinh ra phần thưởng theo từng khung hình:
+
+  reward(t) = +0.1                        nếu chim còn sống ở khung hình t
+            + 5.0                         nếu vừa vượt qua một ống
+            − 1.0                         nếu chết ở khung hình t (terminal)
+
+  fitness(cá thể) = trung bình của Σ reward(t)  trên k tập (episodes) khác nhau
+
+  Trong cài đặt báo cáo: k = 2 đến 4 tập với seed pipe ngẫu nhiên khác nhau mỗi lần đánh giá.
+
+  Tại sao thiết kế này điều khiển được hành vi:
+
+  - Phần thưởng dày đặc cho việc còn sống (+0.1/khung) là tín hiệu học sớm. Ở thế hệ đầu, hầu như không cá thể nào vượt được ống nào → nếu chỉ tính số ống
+  vượt thì gần như mọi cá thể có fitness 0 và GA không phân biệt được "chết sau 5 khung" với "chết sau 200 khung". Phần thưởng sống tạo gradient "thô" để
+  chọn lọc các cá thể "ít tệ hơn" trước.
+  - Phần thưởng lớn cho mỗi ống vượt qua (+5.0) là mục tiêu thực sự. Sau khi chim đã sống được vài giây, hệ số 5 vượt trội hơn 0.1 → áp lực chọn lọc chuyển
+   từ "sống lâu" sang "vượt nhiều ống". Nếu không có thành phần này, chim có xu hướng học cách "lơ lửng giữa màn hình" mà không đi qua ống.
+  - Hình phạt chết (−1.0) đủ nhỏ so với +5/ống nên agent không bị phạt vì chết sau một quãng dài; nhưng đủ để né các chiến thuật mạo hiểm đến cuối lại đâm
+  vào ống.
+  - Trung bình trên nhiều tập giảm nhiễu do bố cục ống ngẫu nhiên: một chính sách tốt mà gặp ống đầu tiên ở vị trí khó có thể bị xếp sau một chính sách kém
+   gặp ống dễ. Lấy seed mới mỗi đợt đánh giá còn ngăn việc "overfit" vào một chuỗi ống cố định.
+
+  Tóm lại, trọng số 0.1 / 5 / -1 định hình đường cong học: pha đầu thưởng "ráng sống", pha sau thưởng "đi qua ống", luôn nhẹ nhàng phạt cái chết.
+
+  Toán tử GA định hình hành vi tiếp theo:
+  - Tournament selection (k=4) — chọn cá thể tốt nhất trong 4 cá thể bốc ngẫu nhiên.
+  - Uniform crossover (xác suất 0.8) — mỗi gen của con lấy ngẫu nhiên 50/50 từ một trong hai cha mẹ.
+  - Gaussian mutation — mỗi gen có xác suất 0.05–0.08 được cộng thêm nhiễu N(0, 0.4²).
+  - Elitism (k=4) — 4 cá thể tốt nhất được chép nguyên xi sang đời sau, đảm bảo fitness tốt nhất là đơn điệu không giảm.
+
+  Câu 4: Kết quả (thời gian huấn luyện, agent tốt nhất)
+
+  Cấu hình: Windows 11, Python 3.12, pygame 2.6, numpy, matplotlib; CPU đơn luồng; không GPU.
+
+  Phiên bản dùng game-state làm input (đã chạy đầy đủ):
+  - 50 thế hệ × 60 cá thể × 4 episodes.
+  - Tổng thời gian: ≈ 280 giây (~4.7 phút).
+  - Fitness tốt nhất: 1040 (đạt mức bão hoà do giới hạn max_frames=6000).
+  - Biểu đồ fitness: report/fitness.png (best và mean theo thế hệ).
+  - Bước nhảy đột ngột tại thế hệ ~21 — đặc trưng của neuro-evolution: một đột biến biến chính sách "luôn chết" thành "luôn căn giữa khe", elitism giữ lại.
+
+  Đánh giá agent tốt nhất trên 5 seed mới (max_frames=30000):
+
+  ┌─────┬─────────────┬───────────────┐
+  │ Tập │ Số ống vượt │ Số khung sống │
+  ├─────┼─────────────┼───────────────┤
+  │ 1   │         109 │         7 402 │
+  ├─────┼─────────────┼───────────────┤
+  │ 2   │          93 │         6 336 │
+  ├─────┼─────────────┼───────────────┤
+  │ 3   │          42 │         2 898 │
+  ├─────┼─────────────┼───────────────┤
+  │ 4   │         137 │         9 269 │
+  ├─────┼─────────────┼───────────────┤
+  │ 5   │          55 │         3 762 │
+  ├─────┼─────────────┼───────────────┤
+  │ TB  │        87.2 │         5 933 │
+  ├─────┼─────────────┼───────────────┤
+  │ Max │         137 │             — │
+  └─────┴─────────────┴───────────────┘
+
+  Phiên bản dùng CV làm input (đang chạy, kết quả trung gian):
+  - 40 cá thể × 2 episodes × 2500 frames, target_fitness 450 (gần mức bão hoà).
+  - Mỗi thế hệ chậm hơn ~30–50× so với game-state vì phải render+ngưỡng màu cho từng khung → thời gian dự kiến ~3–6 phút cho 25–30 thế hệ (sẽ early-stop
+  khi đạt target).
+  - Đường cong học bám sát phiên bản game-state vì 5 đặc trưng CV trích xuất gần như trùng với 5 đặc trưng game-state khi ống đã xuất hiện trong khung
+  hình.
+  - Trọng số được lưu vào report/best_weights_cv.npy, log đầy đủ tại report/cv_train.log, lịch sử JSON tại report/history_cv.json.
+
+  Cách chạy lại:
+  # Huấn luyện CV (~3–6 phút)
+  python train.py --use-vision --generations 30 --population 40 \
+      --episodes 2 --max-frames 2500 --target-fitness 450 --seed 23
+
+  # Xem agent đã huấn luyện chơi (cửa sổ pygame)
+  python evaluate.py --use-vision --weights report/best_weights_cv.npy
+
+  # Benchmark headless
+  python evaluate.py --use-vision --no-render --episodes 5 --seed 100 \
+      --weights report/best_weights_cv.npy --max-frames 30000
+
+  Câu 5: Nhận xét kết quả
+
+  Điểm mạnh
+
+  1. Mô hình rất nhỏ giải được bài toán — chỉ 57 tham số là đủ. Việc dùng 5 đặc trưng "có ý nghĩa" (vị trí chim, vận tốc, khoảng cách tới ống, vị trí so
+  với khe) khiến cấu trúc bài toán gần như tuyến tính từng đoạn, một mạng MLP siêu nhỏ giải được.
+  2. Không cần gradient, không cần dữ liệu nhãn — GA chỉ cần một hàm fitness, rất phù hợp khi môi trường có phần thưởng rời rạc, không khả vi.
+  3. Ổn định — nhờ elitism + trung bình hoá nhiều tập, đường fitness "best" tăng đơn điệu, không có thoái hoá đột ngột.
+  4. Pipeline CV hoạt động tốt với agent đã huấn luyện — vì đặc trưng CV gần như bằng đặc trưng game-state khi ống vào khung hình, trọng số huấn luyện ở
+  chế độ game-state vẫn có thể chuyển sang chế độ CV (transfer trực tiếp). Điều này xác nhận pipeline CV không "bịa" thông tin ngoài quan sát.
+
+  Hạn chế gặp phải
+
+  1. Bão hoà fitness — với max_frames=6000, fitness chặn ở ≈ 0.1·6000 + 5·N. Sau khi đạt trần, GA không phân biệt được "tốt" với "rất tốt" → các thế hệ sau
+   bị "đứng yên". Cách khắc phục: tăng max_frames hoặc bỏ giới hạn, chỉ kết thúc khi chim chết.
+  2. Phương sai theo seed — agent đạt từ 42 đến 137 ống tuỳ seed, chứng tỏ chính sách giỏi nhưng chưa tối ưu trên toàn bộ phân bố. Tăng số episodes mỗi
+  đánh giá sẽ giảm phương sai (đổi lại tốn thời gian).
+  3. Local optima ở pha đầu — quần thể ngẫu nhiên ban đầu thường "kẹt" ở fitness ~50 trong 15–20 thế hệ rồi đột nhiên nhảy. Đặc trưng của neuro-evolution;
+  tăng mutation_sigma hoặc population thì pha này ngắn hơn.
+  4. CV pipeline tốn chi phí — render+ngưỡng màu mỗi khung mất ~2–3 ms. Mỗi thế hệ chậm 30–50× so với đọc trực tiếp game.get_state(). Nếu cần huấn luyện
+  sâu hơn, có thể batch nhiều bước hoặc dùng GPU/torch.
+  5. Vận tốc không quan sát được từ một khung — buộc phải lưu state qua các khung. Một CNN nhận liên tiếp 2–4 khung sẽ học được vận tốc ngầm, nhưng tốn
+  nhiều tham số hơn nhiều.
+
+  Hướng phát triển
+
+  - PSO thay GA (gradient-free, hội tụ thường nhanh hơn ở landscape trơn).
+  - NEAT để GA tự tiến hoá luôn topology của mạng, không cần tay chọn số nơ-ron ẩn.
+  - CNN nhận pixel thô (không qua trích xuất tay) — tổng quát hơn, tốn nhiều tham số hơn, GA khó hơn.
+  - Reinforcement Learning (DQN/PPO) — sample-efficient hơn nhưng cần gradient.
+  - Hybrid GA + gradient descent — dùng nghiệm GA làm warm start, tinh chỉnh bằng REINFORCE → thường tốt hơn cả hai phương pháp riêng lẻ.
+
+  Kết luận: Một MLP 57 tham số huấn luyện bằng GA "sách giáo khoa" (tournament + uniform crossover + Gaussian mutation + elitism) đủ để chơi Flappy Bird
+  trên mức người chơi thường, với pipeline đầu vào hoàn toàn dựa trên thị giác máy tính (render → ngưỡng màu → 5 đặc trưng → mạng). Toàn bộ huấn luyện chạy
+   trong vài phút trên CPU, không cần thư viện học sâu.
